@@ -1,3 +1,5 @@
+![Python](https://img.shields.io/badge/python-3.12%2B-blue?logo=python&logoColor=white) [![Release](https://img.shields.io/github/v/release/roboticarts/ttsflow?include_prereleases)](https://github.com/RoboticArts/ttsflow/releases)
+
 # TTSFlow
 
 A Python library for text-to-speech execution, with queued speech, cancellation,
