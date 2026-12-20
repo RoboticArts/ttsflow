@@ -201,13 +201,6 @@ flowchart TD
     linkStyle default stroke:#94a3b8,stroke-width:1.2px
     linkStyle 16,17 stroke:transparent,stroke-width:0px
 
-    click C href "ttsflow/manager.py" _blank
-    click D href "ttsflow/config.py" _blank
-    click E href "ttsflow/operator.py" _blank
-    click G href "ttsflow/engine.py" _blank
-    click I href "ttsflow/effects.py" _blank
-    click K href "ttsflow/player.py" _blank
-    click Q href "ttsflow/config.yaml" _blank
 ```
 
 The manager queues each speech request with its `Operator` and records its
