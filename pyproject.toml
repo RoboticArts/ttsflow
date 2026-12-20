@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ttsflow"
+version = "0.1.0"
+description = "Text-to-speech execution, audio effects and playback"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "piper-tts==1.9.0",
+    "sounddevice==0.5.3",
+    "PyYAML==6.0.3",
+    "sox-effects==0.2.0",
+    "numpy==2.5.5",
+]
+
+[tool.setuptools]
+packages = ["ttsflow"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+ttsflow = ["config.yaml"]
