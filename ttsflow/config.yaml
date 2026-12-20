@@ -1,0 +1,23 @@
+engine:
+  type: piper
+  model: en_US-ryan-medium
+  show_download_messages: true
+
+voice:
+  noise_scale: 0.667
+  noise_w: 1.0
+  length_scale: 1.25
+
+audio_effects:
+  enabled: true
+  pitch: 200
+  tempo: 0.98
+  treble: -2
+  bass: 2
+  tremolo:
+    frequency: 35
+    depth: 8
+
+audio:
+  device: null
+  volume: 1.0
