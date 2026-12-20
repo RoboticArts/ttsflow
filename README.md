@@ -236,3 +236,7 @@ The author defined the requirements and software architecture,
 directed the implementation, and validated the resulting software.
 
 OpenAI Codex generated the initial source code and automated tests.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
