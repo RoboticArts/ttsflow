@@ -7,7 +7,7 @@ import sys
 import tempfile
 from threading import Barrier, Event, Thread
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import ttsflow as tts
 from ttsflow.config import AudioEffectsConfig, Config, load_config
@@ -497,6 +497,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(loaded.model, root / "voice.onnx")
             self.assertEqual(loaded.volume, 0.5)
             self.assertEqual(loaded.length_scale, 1.0)
+            self.assertIsNone(loaded.sample_rate)
             config.write_text("engine:\n  model: voice.onnx\naudio:\n  volume: 2\n")
             with self.assertRaisesRegex(ValueError, "volume"):
                 load_config(config)
@@ -515,6 +516,20 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(config.model, path)
             self.assertEqual(config.length_scale, 1.25)
             self.assertTrue(config.audio_effects.enabled)
+            self.assertIsNone(config.sample_rate)
+
+    def test_playback_sample_rate_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            for value, expected in (("null", None), ("48000", 48000)):
+                with self.subTest(value=value):
+                    path.write_text(f"engine: {{model: voice}}\naudio: {{sample_rate: {value}}}\n")
+                    self.assertEqual(load_config(path).sample_rate, expected)
+            for value in ("0", "-1", "true", "44100.5", "'48000'"):
+                with self.subTest(value=value):
+                    path.write_text(f"engine: {{model: voice}}\naudio: {{sample_rate: {value}}}\n")
+                    with self.assertRaisesRegex(ValueError, "audio.sample_rate"):
+                        load_config(path)
 
     def test_cache_directory(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -628,10 +643,120 @@ class AudioTests(unittest.TestCase):
     def setUp(self):
         self.config = Config(Path("voice.onnx"), 0.667, 1.0, 1.15, None, 0.5)
         self.engine = Mock(sample_rate=1000, channels=1, sample_width=2)
-        self.sounddevice = Mock()
+        self.sounddevice = Mock(PortAudioError=RuntimeError)
         self.stream = self.sounddevice.RawOutputStream.return_value
         with patch.dict(sys.modules, {"sounddevice": self.sounddevice}):
             self.player = AudioPlayer(self.config, self.engine)
+
+    def test_native_sample_rate(self):
+        settings = dict(device=None, samplerate=1000, channels=1, dtype="int16")
+        self.sounddevice.check_output_settings.assert_called_once_with(**settings)
+        self.sounddevice.query_devices.assert_not_called()
+        with patch.object(self.player, "_resample") as resample:
+            self.player.play(iter([bytes(2)]), Operator())
+            resample.assert_not_called()
+        self.sounddevice.RawOutputStream.assert_called_once_with(**settings)
+
+    def test_automatic_sample_rate(self):
+        self.engine.sample_rate = 22050
+        config = replace(self.config, device=8)
+        self.sounddevice.check_output_settings.reset_mock()
+        self.sounddevice.check_output_settings.side_effect = [RuntimeError("Invalid sample rate"), None]
+        self.sounddevice.query_devices.return_value = {"default_samplerate": 44100.0}
+        with patch.dict(sys.modules, {"sounddevice": self.sounddevice}):
+            player = AudioPlayer(config, self.engine)
+        self.sounddevice.query_devices.assert_called_once_with(8, kind="output")
+        self.assertEqual(self.sounddevice.check_output_settings.call_args_list, [
+            call(device=8, samplerate=22050, channels=1, dtype="int16"),
+            call(device=8, samplerate=44100, channels=1, dtype="int16"),
+        ])
+        with patch.object(player, "_resample", return_value=bytes(1768)) as resample:
+            pcm = bytes(884)
+            player.play(iter([pcm]), Operator())
+            resample.assert_called_once_with(pcm)
+        self.sounddevice.RawOutputStream.assert_called_once_with(
+            device=8, samplerate=44100, channels=1, dtype="int16"
+        )
+        self.assertEqual([len(entry.args[0]) for entry in self.stream.write.call_args_list], [1764, 4])
+
+    def test_explicit_sample_rate(self):
+        self.sounddevice.check_output_settings.reset_mock()
+        config = replace(self.config, sample_rate=48000)
+        with patch.dict(sys.modules, {"sounddevice": self.sounddevice}):
+            player = AudioPlayer(config, self.engine)
+        self.sounddevice.check_output_settings.assert_called_once_with(
+            device=None, samplerate=48000, channels=1, dtype="int16"
+        )
+        self.sounddevice.query_devices.assert_not_called()
+        with patch.object(player, "_resample", return_value=bytes(96)) as resample:
+            player.play(iter([bytes(2)]), Operator())
+            resample.assert_called_once_with(bytes(2))
+        self.sounddevice.RawOutputStream.assert_called_once_with(
+            device=None, samplerate=48000, channels=1, dtype="int16"
+        )
+
+    def test_explicit_native_sample_rate(self):
+        config = replace(self.config, sample_rate=self.engine.sample_rate)
+        with patch.dict(sys.modules, {"sounddevice": self.sounddevice}):
+            player = AudioPlayer(config, self.engine)
+        with patch.object(player, "_resample") as resample:
+            player.play(iter([bytes(2)]), Operator())
+            resample.assert_not_called()
+
+    def test_real_resampling(self):
+        try:
+            from sox_effects import effect_names
+            effect_names()
+        except (ImportError, RuntimeError) as error:
+            self.skipTest(f"Native SoX library unavailable: {error}")
+
+        self.engine.sample_rate = 22050
+        for rate in (44100, 48000):
+            with self.subTest(rate=rate):
+                self.stream.write.reset_mock()
+                config = replace(self.config, sample_rate=rate)
+                with patch.dict(sys.modules, {"sounddevice": self.sounddevice}):
+                    player = AudioPlayer(config, self.engine)
+                player.play(iter([bytes(22050 * 2)]), Operator())
+                written = sum(len(entry.args[0]) for entry in self.stream.write.call_args_list)
+                self.assertEqual(written, rate * 2)
+
+    def test_cancel_during_resampling(self):
+        config = replace(self.config, sample_rate=48000)
+        with patch.dict(sys.modules, {"sounddevice": self.sounddevice}):
+            player = AudioPlayer(config, self.engine)
+        operation = Operator()
+
+        def resample(chunk):
+            operation.cancel()
+            return bytes(96)
+
+        with patch.object(player, "_resample", side_effect=resample):
+            player.play(iter([bytes(2)]), operation)
+        self.stream.write.assert_not_called()
+        self.stream.abort.assert_called_once()
+        self.stream.close.assert_called_once()
+
+    def test_unsupported_explicit_sample_rate(self):
+        self.sounddevice.check_output_settings.side_effect = RuntimeError("Invalid sample rate")
+        with patch.dict(sys.modules, {"sounddevice": self.sounddevice}):
+            with self.assertRaisesRegex(ValueError, "audio.sample_rate 22050 Hz.*Invalid sample rate"):
+                AudioPlayer(replace(self.config, sample_rate=22050), self.engine)
+        self.sounddevice.query_devices.assert_not_called()
+        self.sounddevice.RawOutputStream.assert_not_called()
+
+    def test_unsupported_default_sample_rate(self):
+        self.sounddevice.check_output_settings.reset_mock()
+        self.sounddevice.check_output_settings.side_effect = RuntimeError("Invalid sample rate")
+        self.sounddevice.query_devices.return_value = {"default_samplerate": 44100.0}
+        with patch.dict(sys.modules, {"sounddevice": self.sounddevice}):
+            with self.assertRaisesRegex(RuntimeError, "Invalid sample rate"):
+                AudioPlayer(self.config, self.engine)
+        self.assertEqual(self.sounddevice.check_output_settings.call_args_list, [
+            call(device=None, samplerate=1000, channels=1, dtype="int16"),
+            call(device=None, samplerate=44100, channels=1, dtype="int16"),
+        ])
+        self.sounddevice.RawOutputStream.assert_not_called()
 
     def test_pcm_volume_and_drain(self):
         operation = Operator()

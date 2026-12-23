@@ -42,6 +42,7 @@ class Config:
     engine_type: str = "piper"
     cache_dir: Path = field(default_factory=default_models_dir)
     show_download_messages: bool = True
+    sample_rate: int | None = None
 
 
 def _section(data, name):
@@ -114,6 +115,9 @@ def load_config(path=None, *, model_path: str | Path | None = None):
         if device is not None and (type(device) not in (int, str)
                                    or (isinstance(device, str) and not device.strip())):
             raise ValueError("audio.device must be null, an index or a device name")
+        sample_rate = audio.get("sample_rate")
+        if sample_rate is not None and (type(sample_rate) is not int or sample_rate <= 0):
+            raise ValueError("audio.sample_rate must be null or a positive integer")
         return Config(
             model=model,
             noise_scale=_number(voice, "noise_scale", 0.667),
@@ -124,6 +128,7 @@ def load_config(path=None, *, model_path: str | Path | None = None):
             audio_effects=_load_audio_effects(data),
             engine_type=engine_type.strip(),
             show_download_messages=show_download_messages,
+            sample_rate=sample_rate,
         )
     except (OSError, ValueError, yaml.YAMLError) as error:
         raise ValueError(f"Invalid TTS configuration {path}: {error}") from error

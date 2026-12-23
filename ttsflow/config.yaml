@@ -20,4 +20,5 @@ audio_effects:
 
 audio:
   device: null
+  sample_rate: null
   volume: 1.0

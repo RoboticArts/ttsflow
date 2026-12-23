@@ -132,12 +132,20 @@ audio_effects:
 
 audio:
   device: null
+  sample_rate: null
   volume: 1.0
 ```
 
 Set `audio_effects.enabled` to `false` for unprocessed voice. Set `audio.device`
 to an output device index or name, or leave it null for the system default.
 Run `python -m sounddevice` to list audio devices.
+
+Leave `audio.sample_rate` null to use the model's sample rate whenever the
+output device supports it. Otherwise, TTSFlow uses the device's default sample
+rate and resamples the audio automatically. Set `audio.sample_rate` to a positive
+integer (for example, `48000`) to request a specific playback rate in Hz. An
+unsupported requested rate raises an error during initialization. Resampling
+also works when audio effects are disabled.
 
 ### Models
 
@@ -209,7 +217,8 @@ The manager queues each speech request with its `Operator` and records its
 result when execution ends. The application uses the operator to wait, cancel,
 receive feedback and retrieve the final result. Piper handles synthesis,
 `sox-effects` applies optional effects, and `sounddevice` handles playback.
-When effects are disabled, PCM audio passes directly to the player.
+When effects are disabled, PCM audio passes directly to the player. The player
+uses SoX for sample rate conversion whenever the playback and model rates differ.
 
 ## Tests
 
